@@ -1,0 +1,16 @@
+{
+  "CmajorVersion": 1,
+  "ID": "com.custom.synth2a03",
+  "version": "1.0.0",
+  "name": "2A03 Synth",
+  "description": "Ricoh 2A03/2A07 pAPU x TB-303 Diode Ladder VCF x Juno-60/106 BBD Chorus Hybrid Synth",
+  "category": "Synth",
+  "manufacturer": "RetroChip Audio",
+  "isInstrument": true,
+  "source": "2A03Synth.cmajor",
+  "view": {
+    "src": "ui/index.js",
+    "width": 1060,
+    "height": 420
+  }
+}

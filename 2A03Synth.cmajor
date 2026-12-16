@@ -1,0 +1,1144 @@
+// 2A03 Synth — Ricoh 2A03/2A07 pAPU x Roland TB-303 VCF x Juno-60/106 BBD Chorus Hybrid Synth
+// Ported from JSFX to Cmajor (with Famicom Frame-Stepped Noise Ramp & SMB1 Percussion Engine)
+
+graph Synth2A03 [[ main ]]
+{
+    input event std::midi::Message midiIn [[ name: "MIDI In" ]];
+    output stream float<2> audioOut [[ name: "Audio Out" ]];
+
+    // --- 1. Voice & Glide ---
+    input event float voiceMode       [[ name: "Voice Mode",            min: 0,    max: 1,     init: 0,    step: 1,   text: "Polyphonic (6-Voice)|Mono / 303-Legato Glide" ]];
+    input event float glideTime       [[ name: "303 Glide Time (ms)",   min: 0,    max: 500,   init: 45,   step: 1,   unit: "ms" ]];
+
+    // --- 2. Ricoh 2A03 / 2A07 pAPU Oscillators ---
+    input event float clockStandard   [[ name: "Clock Standard",        min: 0,    max: 1,     init: 0,    step: 1,   text: "NTSC 2A03 (1.789773 MHz)|PAL 2A07 (1.662607 MHz)" ]];
+    input event float pitchQuant      [[ name: "Pitch Quantization",    min: 0,    max: 1,     init: 0,    step: 1,   text: "Authentic 11-bit Hardware Timer|Continuous Playable Pitch" ]];
+
+    input event float p1Duty          [[ name: "Pulse 1 Duty",          min: 0,    max: 3,     init: 2,    step: 1,   text: "12.5%|25.0%|50.0%|75.0%" ]];
+    input event float p1Octave        [[ name: "Pulse 1 Octave",        min: -2,   max: 2,     init: 0,    step: 1 ]];
+    input event float p1Semitone      [[ name: "Pulse 1 Semitone",      min: -12,  max: 12,    init: 0,    step: 1 ]];
+    input event float p1Fine          [[ name: "Pulse 1 Fine (Cents)",  min: -50,  max: 50,    init: -6,   step: 1 ]];
+    input event float p1Level         [[ name: "Pulse 1 Level (4-bit)", min: 0,    max: 15,    init: 12,   step: 1 ]];
+    input event float p1Sweep         [[ name: "Pulse 1 Hardware Sweep",min: -7,   max: 7,     init: 0,    step: 1 ]];
+
+    input event float p2Duty          [[ name: "Pulse 2 Duty",          min: 0,    max: 3,     init: 1,    step: 1,   text: "12.5%|25.0%|50.0%|75.0%" ]];
+    input event float p2Octave        [[ name: "Pulse 2 Octave",        min: -2,   max: 2,     init: 0,    step: 1 ]];
+    input event float p2Semitone      [[ name: "Pulse 2 Semitone",      min: -12,  max: 12,    init: 0,    step: 1 ]];
+    input event float p2Fine          [[ name: "Pulse 2 Fine (Cents)",  min: -50,  max: 50,    init: 6,    step: 1 ]];
+    input event float p2Level         [[ name: "Pulse 2 Level (4-bit)", min: 0,    max: 15,    init: 10,   step: 1 ]];
+    input event float p2Sweep         [[ name: "Pulse 2 Hardware Sweep",min: -7,   max: 7,     init: 0,    step: 1 ]];
+
+    input event float triSubOct       [[ name: "Triangle Sub Octave",   min: 0,    max: 1,     init: 0,    step: 1,   text: "-1 Oct (Hardware Standard)|-2 Oct (Deep Sub)" ]];
+    input event float triLevel        [[ name: "Triangle Level (4-bit)",min: 0,    max: 15,    init: 14,   step: 1 ]];
+
+    input event float noiseMode       [[ name: "Noise Mode",            min: 0,    max: 1,     init: 0,    step: 1,   text: "White Noise (32767-step)|Metallic / Periodic (93-step)" ]];
+    input event float noisePeriod     [[ name: "Noise Period Index",    min: 0,    max: 15,    init: 6,    step: 1 ]];
+    input event float noiseEnvMod     [[ name: "Noise Period Env Mod",  min: -15,  max: 15,    init: 0,    step: 1 ]];
+    input event float noiseFrameStep  [[ name: "Noise 60Hz Frame Step", min: 0,    max: 1,     init: 1,    step: 1,   text: "Smooth Continuous|60Hz/50Hz Frame-Stepped" ]];
+    input event float noiseKeyTrack   [[ name: "Noise Key Track",       min: 0,    max: 1,     init: 0,    step: 1,   text: "Fixed Period Slider|MIDI Note Tracking" ]];
+    input event float noiseLevel      [[ name: "Noise Level (4-bit)",   min: 0,    max: 15,    init: 0,    step: 1 ]];
+    input event float percKitMode     [[ name: "Percussion Kit Mode",   min: 0,    max: 1,     init: 0,    step: 1,   text: "Normal Synth|SMB1 Famicom Drum Kit" ]];
+
+    input event float mixerMode       [[ name: "2A03 Mixer Mode",       min: 0,    max: 1,     init: 0,    step: 1,   text: "2A03 Non-Linear Resistor DAC|Linear Mix" ]];
+    input event float nesFilter       [[ name: "NES Board Filter",      min: 0,    max: 1,     init: 1,    step: 1,   text: "Bypass|Active (90Hz HPF + 14kHz LPF)" ]];
+
+    // --- 3. Roland TB-303 Diode Ladder VCF + Accent ---
+    input event float vcfCutoff       [[ name: "303 VCF Cutoff (Hz)",   min: 20,   max: 18000, init: 950,  step: 1,   unit: "Hz" ]];
+    input event float vcfResonance    [[ name: "303 VCF Resonance (%)", min: 0,    max: 100,   init: 48,   step: 1,   unit: "%" ]];
+    input event float vcfEnvMod       [[ name: "303 Env Mod (%)",       min: -100, max: 100,   init: 55,   step: 1,   unit: "%" ]];
+    input event float vcfDecay        [[ name: "303 Decay (ms)",        min: 20,   max: 2500,  init: 320,  step: 1,   unit: "ms" ]];
+    input event float accentAmount    [[ name: "303 Accent Amount (%)", min: 0,    max: 100,   init: 65,   step: 1,   unit: "%" ]];
+    input event float accentThresh    [[ name: "Accent Velocity Thresh",min: 1,    max: 127,   init: 100,  step: 1 ]];
+
+    // --- 4. Roland Juno-60/106 Envelope & LFO ---
+    input event float junoVcaMode     [[ name: "Juno VCA Mode",         min: 0,    max: 1,     init: 0,    step: 1,   text: "Env (ADSR)|Gate (Organ)" ]];
+    input event float junoAttack      [[ name: "Juno Attack (ms)",      min: 1,    max: 3000,  init: 4,    step: 1,   unit: "ms" ]];
+    input event float junoDecay       [[ name: "Juno Decay (ms)",       min: 5,    max: 4000,  init: 380,  step: 1,   unit: "ms" ]];
+    input event float junoSustain     [[ name: "Juno Sustain (%)",      min: 0,    max: 100,   init: 65,   step: 1,   unit: "%" ]];
+    input event float junoRelease     [[ name: "Juno Release (ms)",     min: 5,    max: 4000,  init: 240,  step: 1,   unit: "ms" ]];
+    input event float junoDutyEnvMod  [[ name: "Juno Duty Env Mod (%)", min: -100, max: 100,   init: 0,    step: 1,   unit: "%" ]];
+
+    input event float lfoRate         [[ name: "Juno LFO Rate (Hz)",    min: 0.1,  max: 20.0,  init: 4.5,  step: 0.01,unit: "Hz" ]];
+    input event float lfoDelay        [[ name: "Juno LFO Delay (ms)",   min: 0,    max: 3000,  init: 250,  step: 1,   unit: "ms" ]];
+    input event float lfoPitchDepth   [[ name: "LFO -> Pitch Depth (%)",min: 0,    max: 100,   init: 8,    step: 1,   unit: "%" ]];
+    input event float lfoVcfDepth     [[ name: "LFO -> VCF Depth (%)",  min: 0,    max: 100,   init: 12,   step: 1,   unit: "%" ]];
+    input event float lfoDutyDepth    [[ name: "LFO -> Duty Mod (%)",   min: 0,    max: 100,   init: 0,    step: 1,   unit: "%" ]];
+
+    // --- 5. Juno Stereo BBD Chorus & Output ---
+    input event float chorusMode      [[ name: "Juno BBD Chorus",       min: 0,    max: 3,     init: 1,    step: 1,   text: "Off|Mode I (Slow Lush)|Mode II (Fast)|Mode I + II (Ensemble)" ]];
+    input event float stereoSpread    [[ name: "Voice Stereo Spread (%)",min: 0,   max: 100,   init: 35,   step: 1,   unit: "%" ]];
+    input event float masterGain      [[ name: "Master Output (dB)",    min: -36,  max: 12,    init: -6,   step: 0.1, unit: "dB" ]];
+
+    node core = Synth2A03Core;
+
+    connection
+    {
+        midiIn         -> core.midiIn;
+        voiceMode      -> core.voiceMode;
+        glideTime      -> core.glideTime;
+        clockStandard  -> core.clockStandard;
+        pitchQuant     -> core.pitchQuant;
+        p1Duty         -> core.p1Duty;
+        p1Octave       -> core.p1Octave;
+        p1Semitone     -> core.p1Semitone;
+        p1Fine         -> core.p1Fine;
+        p1Level        -> core.p1Level;
+        p1Sweep        -> core.p1Sweep;
+        p2Duty         -> core.p2Duty;
+        p2Octave       -> core.p2Octave;
+        p2Semitone     -> core.p2Semitone;
+        p2Fine         -> core.p2Fine;
+        p2Level        -> core.p2Level;
+        p2Sweep        -> core.p2Sweep;
+        triSubOct      -> core.triSubOct;
+        triLevel       -> core.triLevel;
+        noiseMode      -> core.noiseMode;
+        noisePeriod    -> core.noisePeriod;
+        noiseEnvMod    -> core.noiseEnvMod;
+        noiseFrameStep -> core.noiseFrameStep;
+        noiseKeyTrack  -> core.noiseKeyTrack;
+        noiseLevel     -> core.noiseLevel;
+        percKitMode    -> core.percKitMode;
+        mixerMode      -> core.mixerMode;
+        nesFilter      -> core.nesFilter;
+        vcfCutoff      -> core.vcfCutoff;
+        vcfResonance   -> core.vcfResonance;
+        vcfEnvMod      -> core.vcfEnvMod;
+        vcfDecay       -> core.vcfDecay;
+        accentAmount   -> core.accentAmount;
+        accentThresh   -> core.accentThresh;
+        junoVcaMode    -> core.junoVcaMode;
+        junoAttack     -> core.junoAttack;
+        junoDecay      -> core.junoDecay;
+        junoSustain    -> core.junoSustain;
+        junoRelease    -> core.junoRelease;
+        junoDutyEnvMod -> core.junoDutyEnvMod;
+        lfoRate        -> core.lfoRate;
+        lfoDelay       -> core.lfoDelay;
+        lfoPitchDepth  -> core.lfoPitchDepth;
+        lfoVcfDepth    -> core.lfoVcfDepth;
+        lfoDutyDepth   -> core.lfoDutyDepth;
+        chorusMode     -> core.chorusMode;
+        stereoSpread   -> core.stereoSpread;
+        masterGain     -> core.masterGain;
+
+        core.audioOut  -> audioOut;
+    }
+}
+
+processor Synth2A03Core
+{
+    input event std::midi::Message midiIn;
+    output stream float<2> audioOut;
+
+    input event float voiceMode, glideTime, clockStandard, pitchQuant;
+    input event float p1Duty, p1Octave, p1Semitone, p1Fine, p1Level, p1Sweep;
+    input event float p2Duty, p2Octave, p2Semitone, p2Fine, p2Level, p2Sweep;
+    input event float triSubOct, triLevel;
+    input event float noiseMode, noisePeriod, noiseEnvMod, noiseFrameStep, noiseKeyTrack, noiseLevel, percKitMode;
+    input event float mixerMode, nesFilter;
+    input event float vcfCutoff, vcfResonance, vcfEnvMod, vcfDecay, accentAmount, accentThresh;
+    input event float junoVcaMode, junoAttack, junoDecay, junoSustain, junoRelease, junoDutyEnvMod;
+    input event float lfoRate, lfoDelay, lfoPitchDepth, lfoVcfDepth, lfoDutyDepth;
+    input event float chorusMode, stereoSpread, masterGain;
+
+    let NUM_VOICES = 6;
+    let OVERSAMPLE = 8;
+    let POST_OS    = 2;
+    let TWO_PI     = 6.283185307179586;
+    let PI         = 3.141592653589793;
+    let BBD_LEN    = 8192;
+    let BBD_MASK   = 8191;
+
+    // Lookup tables
+    int[16] ntscNoise = (4, 8, 16, 32, 64, 96, 128, 160, 202, 254, 380, 508, 762, 1016, 2034, 4068);
+    int[16] palNoise  = (4, 8, 14, 30, 60, 88, 118, 148, 188, 236, 354, 472, 708, 944, 1890, 3778);
+    float[32] dutyTbl = (
+        0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f
+    );
+    float[32] triTbl = (
+        15.0f, 14.0f, 13.0f, 12.0f, 11.0f, 10.0f, 9.0f, 8.0f,
+        7.0f,  6.0f,  5.0f,  4.0f,  3.0f,  2.0f,  1.0f, 0.0f,
+        0.0f,  1.0f,  2.0f,  3.0f,  4.0f,  5.0f,  6.0f, 7.0f,
+        8.0f,  9.0f,  10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f
+    );
+
+    struct Voice
+    {
+        bool active;
+        int midiNote;
+        float velocity;
+        float glideNote;
+        int envStage; // 0=off, 1=atk, 2=dec, 3=sus, 4=rel
+        float junoAdsr;
+        float vcfDecayEnv;
+        float accentEnv;
+        float lfoDelayRamp;
+        int noteAge;
+        float p1Timer;
+        int p1Step;
+        int p1SweepOff;
+        float p2Timer;
+        int p2Step;
+        int p2SweepOff;
+        float triTimer;
+        int triStep;
+        float noiseTimer;
+        int noiseLfsr;
+        float frameAccum;
+        float vblankAccum;
+        int latchedNoiseIdx;
+        float latchedNoiseGain;
+        int percType;       // 0=synth, 1=SMB1 Kick, 2=SMB1 Snare, 3=SMB1 Closed Hat, 4=SMB1 Open Hat, 5=Tri/Noise Tom
+        float percPitchEnv; // Fast downward triangle pitch drop for tom/punchy kicks
+        float s1, s2, s3, s4;
+        float fbHpState;
+        float nesHpPrevIn;
+        float nesHpPrevOut;
+        float nesLpState;
+        float gateRamp;
+        bool accentActive;
+    }
+
+    Voice[6] voices;
+    int voiceCounter = 0;
+
+    int[16] heldNotes;
+    int[16] heldVels;
+    int heldCount = 0;
+
+    float midiBend = 0.0f;
+    float midiMod  = 0.0f;
+    float lfoPhase = 0.0f;
+
+    // 2x Oversampled Stereo BBD Chorus State
+    float[8192] bbdBufL;
+    float[8192] bbdBufR;
+    int bbdWrite = 0;
+    float bbdLfo1 = 0.0f;
+    float bbdLfo2 = 0.25f;
+    float bbdLp1L = 0.0f, bbdLp2L = 0.0f;
+    float bbdLp1R = 0.0f, bbdLp2R = 0.0f;
+    float smoothChorusEn = 1.0f;
+    float prevDecL = 0.0f, prevDecR = 0.0f;
+
+    // 8x Oversampling 6th-Order Butterworth Decimation Filter
+    float b0_1 = 1.0f, b1_1 = 0.0f, b2_1 = 0.0f, a1_1 = 0.0f, a2_1 = 0.0f;
+    float b0_2 = 1.0f, b1_2 = 0.0f, b2_2 = 0.0f, a1_2 = 0.0f, a2_2 = 0.0f;
+    float b0_3 = 1.0f, b1_3 = 0.0f, b2_3 = 0.0f, a1_3 = 0.0f, a2_3 = 0.0f;
+    float aa1X1L = 0.0f, aa1X2L = 0.0f, aa1Y1L = 0.0f, aa1Y2L = 0.0f;
+    float aa2X1L = 0.0f, aa2X2L = 0.0f, aa2Y1L = 0.0f, aa2Y2L = 0.0f;
+    float aa3X1L = 0.0f, aa3X2L = 0.0f, aa3Y1L = 0.0f, aa3Y2L = 0.0f;
+    float aa1X1R = 0.0f, aa1X2R = 0.0f, aa1Y1R = 0.0f, aa1Y2R = 0.0f;
+    float aa2X1R = 0.0f, aa2X2R = 0.0f, aa2Y1R = 0.0f, aa2Y2R = 0.0f;
+    float aa3X1R = 0.0f, aa3X2R = 0.0f, aa3Y1R = 0.0f, aa3Y2R = 0.0f;
+
+    // 2x Post-Stage 4th-Order Butterworth Decimation Filter
+    float pb0_1 = 1.0f, pb1_1 = 0.0f, pb2_1 = 0.0f, pa1_1 = 0.0f, pa2_1 = 0.0f;
+    float pb0_2 = 1.0f, pb1_2 = 0.0f, pb2_2 = 0.0f, pa1_2 = 0.0f, pa2_2 = 0.0f;
+    float paa1X1L = 0.0f, paa1X2L = 0.0f, paa1Y1L = 0.0f, paa1Y2L = 0.0f;
+    float paa2X1L = 0.0f, paa2X2L = 0.0f, paa2Y1L = 0.0f, paa2Y2L = 0.0f;
+    float paa1X1R = 0.0f, paa1X2R = 0.0f, paa1Y1R = 0.0f, paa1Y2R = 0.0f;
+    float paa2X1R = 0.0f, paa2X2R = 0.0f, paa2Y1R = 0.0f, paa2Y2R = 0.0f;
+
+    // Parameter cached states
+    int   p_voiceMode      = 0;
+    float p_glideCoeff     = 1.0f;
+    float p_glideMs        = 45.0f;
+    bool  p_palMode        = false;
+    float p_fCpu           = 1789773.0f;
+    float p_cyclesPerHf    = 1789773.0f / 120.0f;
+    float p_cyclesPerFrame = 1789773.0f / 60.0f;
+    bool  p_quantPitch     = true;
+
+    int   p_p1DutyBase     = 2;
+    float p_p1SemiOff      = -0.06f;
+    float p_p1Oct = 0.0f, p_p1Semi = 0.0f, p_p1Fine = -6.0f;
+    float p_p1Lvl          = 12.0f;
+    int   p_p1Sweep        = 0;
+
+    int   p_p2DutyBase     = 1;
+    float p_p2SemiOff      = 0.06f;
+    float p_p2Oct = 0.0f, p_p2Semi = 0.0f, p_p2Fine = 6.0f;
+    float p_p2Lvl          = 10.0f;
+    int   p_p2Sweep        = 0;
+
+    bool  p_triSubOct      = false;
+    float p_triLvl         = 14.0f;
+
+    bool  p_noisePeriodic  = false;
+    int   p_noiseIdxBase   = 6;
+    float p_noiseEnvMod    = 0.0f;
+    bool  p_noiseFrameStep = true;
+    bool  p_noiseKeyTrack  = false;
+    float p_noiseLvl       = 0.0f;
+    bool  p_percKitMode    = false;
+
+    bool  p_linearMix      = false;
+    bool  p_nesFltOn       = true;
+
+    float p_vcfCutBase     = 950.0f;
+    float p_vcfRes         = 0.48f;
+    float p_vcfEnvMod      = 0.55f;
+    float p_vcfDecMs       = 320.0f;
+    float p_vcfDecCoeff    = 0.001f;
+    float p_accentAmt      = 0.65f;
+    int   p_accentThresh   = 100;
+    float p_accDecCoeff    = 0.001f;
+
+    bool  p_junoGate       = false;
+    float p_jAtkMs = 4.0f, p_jDecMs = 380.0f, p_jRelMs = 240.0f;
+    float p_jAtk = 0.01f, p_jDec = 0.001f, p_jSus = 0.65f, p_jRel = 0.001f;
+    float p_dutyEnvMod     = 0.0f;
+
+    float p_lfoRate        = 4.5f;
+    float p_lfoDelMs       = 250.0f;
+    float p_lfoDelInc      = 0.001f;
+    float p_lfoPitchAmt    = 0.08f;
+    float p_lfoVcfAmt      = 0.12f;
+    float p_lfoDutyAmt     = 0.0f;
+
+    int   p_chorusMode     = 1;
+    float p_spreadAmt      = 0.35f;
+    float p_masterGain     = 0.501187f;
+
+    float msToCoeff(float ms, float rate)
+    {
+        float m = max(0.2f, ms);
+        return 1.0f - float(exp(-1.0 / (float64(m) * 0.001 * float64(rate))));
+    }
+
+    float fastTanh(float x)
+    {
+        float xc = clamp(x, -10.0f, 10.0f);
+        float ex = float(exp(2.0 * float64(xc)));
+        return (ex - 1.0f) / (ex + 1.0f);
+    }
+
+    float softTriangle(float phase)
+    {
+        float tri = 1.0f - 4.0f * abs(phase - 0.5f);
+        return tri * (1.08f - 0.14f * tri * tri);
+    }
+
+    float catmullRom(float ym1, float y0, float yp1, float yp2, float t)
+    {
+        float c0 = y0;
+        float c1 = 0.5f * (yp1 - ym1);
+        float c2 = ym1 - 2.5f * y0 + 2.0f * yp1 - 0.5f * yp2;
+        float c3 = 0.5f * (yp2 - ym1) + 1.5f * (y0 - yp1);
+        return ((c3 * t + c2) * t + c1) * t + c0;
+    }
+
+    void updateRates()
+    {
+        float sr = float(processor.frequency);
+        float osRate = sr * float(OVERSAMPLE);
+        float postRate = sr * float(POST_OS);
+
+        p_glideCoeff  = p_glideMs <= 0.5f ? 1.0f : msToCoeff(p_glideMs, sr);
+        p_vcfDecCoeff = msToCoeff(p_vcfDecMs, sr);
+        p_accDecCoeff = msToCoeff(165.0f, sr);
+        p_jAtk        = msToCoeff(p_jAtkMs, sr);
+        p_jDec        = msToCoeff(p_jDecMs, sr);
+        p_jRel        = msToCoeff(p_jRelMs, sr);
+        p_lfoDelInc   = p_lfoDelMs <= 1.0f ? 1.0f : (1.0f / (p_lfoDelMs * 0.001f * sr));
+
+        float fc = min(19500.0f, sr * 0.43f);
+
+        // 1. 6th-order Butterworth decimation filter for 8x core oversampling
+        float64 w0 = TWO_PI * float64(fc) / float64(osRate);
+        float64 cosW0 = cos(w0);
+        float64 sinW0 = sin(w0);
+
+        float64 alpha1 = sinW0 / (2.0 * 0.5176381);
+        float64 a0_1 = 1.0 + alpha1;
+        b0_1 = float(((1.0 - cosW0) * 0.5) / a0_1);
+        b1_1 = float((1.0 - cosW0) / a0_1);
+        b2_1 = b0_1;
+        a1_1 = float((-2.0 * cosW0) / a0_1);
+        a2_1 = float((1.0 - alpha1) / a0_1);
+
+        float64 alpha2 = sinW0 / (2.0 * 0.7071068);
+        float64 a0_2 = 1.0 + alpha2;
+        b0_2 = float(((1.0 - cosW0) * 0.5) / a0_2);
+        b1_2 = float((1.0 - cosW0) / a0_2);
+        b2_2 = b0_2;
+        a1_2 = float((-2.0 * cosW0) / a0_2);
+        a2_2 = float((1.0 - alpha2) / a0_2);
+
+        float64 alpha3 = sinW0 / (2.0 * 1.9318517);
+        float64 a0_3 = 1.0 + alpha3;
+        b0_3 = float(((1.0 - cosW0) * 0.5) / a0_3);
+        b1_3 = float((1.0 - cosW0) / a0_3);
+        b2_3 = b0_3;
+        a1_3 = float((-2.0 * cosW0) / a0_3);
+        a2_3 = float((1.0 - alpha3) / a0_3);
+
+        // 2. 4th-order Butterworth decimation filter for 2x post-stage
+        float64 pw0 = TWO_PI * float64(fc) / float64(postRate);
+        float64 pCosW0 = cos(pw0);
+        float64 pSinW0 = sin(pw0);
+
+        float64 pAlpha1 = pSinW0 / (2.0 * 0.5411961);
+        float64 pa0_1 = 1.0 + pAlpha1;
+        pb0_1 = float(((1.0 - pCosW0) * 0.5) / pa0_1);
+        pb1_1 = float((1.0 - pCosW0) / pa0_1);
+        pb2_1 = pb0_1;
+        pa1_1 = float((-2.0 * pCosW0) / pa0_1);
+        pa2_1 = float((1.0 - pAlpha1) / pa0_1);
+
+        float64 pAlpha2 = pSinW0 / (2.0 * 1.3065630);
+        float64 pa0_2 = 1.0 + pAlpha2;
+        pb0_2 = float(((1.0 - pCosW0) * 0.5) / pa0_2);
+        pb1_2 = float((1.0 - pCosW0) / pa0_2);
+        pb2_2 = pb0_2;
+        pa1_2 = float((-2.0 * pCosW0) / pa0_2);
+        pa2_2 = float((1.0 - pAlpha2) / pa0_2);
+    }
+
+    void init()
+    {
+        for (wrap<6> i)
+            voices[i].noiseLfsr = 1;
+        updateRates();
+    }
+
+    event voiceMode(float v)      { p_voiceMode = int(v + 0.5f); }
+    event glideTime(float v)      { p_glideMs = v; p_glideCoeff = v <= 0.5f ? 1.0f : msToCoeff(v, float(processor.frequency)); }
+    event clockStandard(float v)
+    {
+        p_palMode = (int(v + 0.5f) == 1);
+        p_fCpu = p_palMode ? 1662607.0f : 1789773.0f;
+        float hf = p_palMode ? 100.0f : 120.0f;
+        float vf = p_palMode ? 50.0f  : 60.0f;
+        p_cyclesPerHf = p_fCpu / hf;
+        p_cyclesPerFrame = p_fCpu / vf;
+    }
+    event pitchQuant(float v)     { p_quantPitch = (int(v + 0.5f) == 0); }
+
+    event p1Duty(float v)         { p_p1DutyBase = int(v + 0.5f); }
+    event p1Octave(float v)       { p_p1Oct = v; p_p1SemiOff = p_p1Oct * 12.0f + p_p1Semi + p_p1Fine * 0.01f; }
+    event p1Semitone(float v)     { p_p1Semi = v; p_p1SemiOff = p_p1Oct * 12.0f + p_p1Semi + p_p1Fine * 0.01f; }
+    event p1Fine(float v)         { p_p1Fine = v; p_p1SemiOff = p_p1Oct * 12.0f + p_p1Semi + p_p1Fine * 0.01f; }
+    event p1Level(float v)        { p_p1Lvl = floor(v + 0.5f); }
+    event p1Sweep(float v)        { p_p1Sweep = int(v + (v >= 0.0f ? 0.5f : -0.5f)); }
+
+    event p2Duty(float v)         { p_p2DutyBase = int(v + 0.5f); }
+    event p2Octave(float v)       { p_p2Oct = v; p_p2SemiOff = p_p2Oct * 12.0f + p_p2Semi + p_p2Fine * 0.01f; }
+    event p2Semitone(float v)     { p_p2Semi = v; p_p2SemiOff = p_p2Oct * 12.0f + p_p2Semi + p_p2Fine * 0.01f; }
+    event p2Fine(float v)         { p_p2Fine = v; p_p2SemiOff = p_p2Oct * 12.0f + p_p2Semi + p_p2Fine * 0.01f; }
+    event p2Level(float v)        { p_p2Lvl = floor(v + 0.5f); }
+    event p2Sweep(float v)        { p_p2Sweep = int(v + (v >= 0.0f ? 0.5f : -0.5f)); }
+
+    event triSubOct(float v)      { p_triSubOct = (int(v + 0.5f) == 1); }
+    event triLevel(float v)       { p_triLvl = floor(v + 0.5f); }
+
+    event noiseMode(float v)      { p_noisePeriodic = (int(v + 0.5f) == 1); }
+    event noisePeriod(float v)    { p_noiseIdxBase = clamp(int(v + 0.5f), 0, 15); }
+    event noiseEnvMod(float v)    { p_noiseEnvMod = v; }
+    event noiseFrameStep(float v) { p_noiseFrameStep = (int(v + 0.5f) == 1); }
+    event noiseKeyTrack(float v)  { p_noiseKeyTrack = (int(v + 0.5f) == 1); }
+    event noiseLevel(float v)     { p_noiseLvl = floor(v + 0.5f); }
+    event percKitMode(float v)    { p_percKitMode = (int(v + 0.5f) == 1); }
+
+    event mixerMode(float v)      { p_linearMix = (int(v + 0.5f) == 1); }
+    event nesFilter(float v)      { p_nesFltOn = (int(v + 0.5f) == 1); }
+
+    event vcfCutoff(float v)      { p_vcfCutBase = v; }
+    event vcfResonance(float v)   { p_vcfRes = v * 0.01f; }
+    event vcfEnvMod(float v)      { p_vcfEnvMod = v * 0.01f; }
+    event vcfDecay(float v)       { p_vcfDecMs = v; p_vcfDecCoeff = msToCoeff(v, float(processor.frequency)); }
+    event accentAmount(float v)   { p_accentAmt = v * 0.01f; }
+    event accentThresh(float v)   { p_accentThresh = int(v + 0.5f); }
+
+    event junoVcaMode(float v)    { p_junoGate = (int(v + 0.5f) == 1); }
+    event junoAttack(float v)     { p_jAtkMs = v; p_jAtk = msToCoeff(v, float(processor.frequency)); }
+    event junoDecay(float v)      { p_jDecMs = v; p_jDec = msToCoeff(v, float(processor.frequency)); }
+    event junoSustain(float v)    { p_jSus = v * 0.01f; }
+    event junoRelease(float v)    { p_jRelMs = v; p_jRel = msToCoeff(v, float(processor.frequency)); }
+    event junoDutyEnvMod(float v) { p_dutyEnvMod = v * 0.01f; }
+
+    event lfoRate(float v)        { p_lfoRate = v; }
+    event lfoDelay(float v)       { p_lfoDelMs = v; p_lfoDelInc = v <= 1.0f ? 1.0f : (1.0f / (v * 0.001f * float(processor.frequency))); }
+    event lfoPitchDepth(float v)  { p_lfoPitchAmt = v * 0.01f; }
+    event lfoVcfDepth(float v)    { p_lfoVcfAmt = v * 0.01f; }
+    event lfoDutyDepth(float v)   { p_lfoDutyAmt = v * 0.01f; }
+
+    event chorusMode(float v)     { p_chorusMode = int(v + 0.5f); }
+    event stereoSpread(float v)   { p_spreadAmt = v * 0.01f; }
+    event masterGain(float v)     { p_masterGain = float(pow(10.0, float64(v) / 20.0)); }
+
+    int computeNoiseIdx(int note, float decayEnv, int pType)
+    {
+        if (pType == 1)
+        {
+            // SMB1 Kick: bright noise attack (index 4) rapidly sweeping down to low rumble (index 13)
+            return clamp(int(floor(13.0f - decayEnv * 9.0f + 0.5f)), 0, 15);
+        }
+        else if (pType == 2)
+        {
+            // SMB1 Snare: crisp mid-band burst (index 6) dropping 2 steps to index 8
+            return clamp(int(floor(8.0f - decayEnv * 2.0f + 0.5f)), 0, 15);
+        }
+        else if (pType == 3)
+        {
+            // SMB1 Closed Hi-Hat: ultra-bright tick (index 1)
+            return 1;
+        }
+        else if (pType == 4)
+        {
+            // SMB1 Open Hi-Hat: bright noise (index 2 -> 3)
+            return clamp(int(floor(3.0f - decayEnv * 1.0f + 0.5f)), 0, 15);
+        }
+        else if (pType == 5)
+        {
+            // Tonal Tom / Rim: note-tracked noise transient
+            int baseTom = clamp(12 - ((note % 12) / 2), 4, 12);
+            return clamp(int(floor(float(baseTom) - decayEnv * 4.0f + 0.5f)), 0, 15);
+        }
+
+        // Standard Synth Mode: Base period index + decay envelope sweep
+        int baseIdx = p_noiseKeyTrack
+            ? clamp(15 - int(floor(float(note - 36) * 0.3f)), 0, 15)
+            : p_noiseIdxBase;
+        return clamp(int(floor(float(baseIdx) + decayEnv * p_noiseEnvMod + 0.5f)), 0, 15);
+    }
+
+    void triggerVoice(wrap<6> idx, int note, float vel, int rawVel, bool isLegato)
+    {
+        ++voiceCounter;
+        voices[idx].active   = true;
+        voices[idx].midiNote = note;
+        voices[idx].velocity = vel;
+        voices[idx].noteAge  = voiceCounter;
+
+        // Classify drum type when SMB1 Percussion Kit Mode is active
+        int pType = 0;
+        if (p_percKitMode)
+        {
+            int pc = note % 12;
+            if (pc == 0 || pc == 1)                     pType = 1; // C / C# -> SMB1 Kick (Noise Ramp)
+            else if (pc == 2 || pc == 3 || pc == 4)     pType = 2; // D / D# / E -> SMB1 Snare
+            else if (pc == 6 || pc == 8)                pType = 3; // F# / G# -> SMB1 Closed Hi-Hat
+            else if (pc == 10)                          pType = 4; // A# -> SMB1 Open Hi-Hat
+            else                                        pType = 5; // F / G / A / B -> Triangle+Noise Tom
+        }
+        voices[idx].percType = pType;
+
+        if (!isLegato)
+        {
+            voices[idx].glideNote        = float(note);
+            voices[idx].envStage         = (pType > 0) ? 2 : 1;
+            voices[idx].junoAdsr         = (pType > 0) ? 1.0f : voices[idx].junoAdsr;
+            voices[idx].gateRamp         = (pType > 0) ? 1.0f : voices[idx].gateRamp;
+            voices[idx].vcfDecayEnv      = 1.0f;
+            voices[idx].percPitchEnv     = 1.0f;
+            voices[idx].lfoDelayRamp     = 0.0f;
+            voices[idx].p1SweepOff       = 0;
+            voices[idx].p2SweepOff       = 0;
+            voices[idx].vblankAccum      = 0.0f;
+            voices[idx].latchedNoiseGain = 1.0f;
+            if (voices[idx].noiseLfsr == 0)
+                voices[idx].noiseLfsr = 1;
+
+            // Latch initial Frame 1 noise period immediately on attack
+            voices[idx].latchedNoiseIdx = computeNoiseIdx(note, 1.0f, pType);
+
+            if (rawVel >= p_accentThresh)
+            {
+                voices[idx].accentEnv    = 1.0f;
+                voices[idx].accentActive = true;
+            }
+            else
+            {
+                voices[idx].accentEnv    = 0.0f;
+                voices[idx].accentActive = false;
+            }
+        }
+        else
+        {
+            if (rawVel >= p_accentThresh)
+            {
+                voices[idx].accentEnv    = 1.0f;
+                voices[idx].accentActive = true;
+                voices[idx].vcfDecayEnv  = max(voices[idx].vcfDecayEnv, 0.75f);
+            }
+        }
+    }
+
+    void handleNoteOn(int note, int rawVel)
+    {
+        float vel = float(rawVel) / 127.0f;
+
+        if (p_voiceMode == 1 && !p_percKitMode)
+        {
+            bool wasHeld = heldCount > 0;
+            if (heldCount < 16)
+            {
+                heldNotes.at(heldCount) = note;
+                heldVels.at(heldCount)  = rawVel;
+                ++heldCount;
+            }
+            bool legato = wasHeld && voices[0].active && (voices[0].envStage != 4);
+            triggerVoice(0, note, vel, rawVel, legato);
+        }
+        else
+        {
+            bool foundFree = false;
+            wrap<6> targetIdx = 0;
+            int oldestAge = 2147483647;
+            wrap<6> oldestIdx = 0;
+
+            for (wrap<6> i)
+            {
+                if (!voices[i].active && !foundFree)
+                {
+                    targetIdx = i;
+                    foundFree = true;
+                }
+                if (voices[i].noteAge < oldestAge)
+                {
+                    oldestAge = voices[i].noteAge;
+                    oldestIdx = i;
+                }
+            }
+            if (!foundFree)
+                targetIdx = oldestIdx;
+            triggerVoice(targetIdx, note, vel, rawVel, false);
+        }
+    }
+
+    void handleNoteOff(int note)
+    {
+        if (p_voiceMode == 1 && !p_percKitMode)
+        {
+            int idx = -1;
+            for (int i = 0; i < heldCount; ++i)
+            {
+                if (heldNotes.at(i) == note && idx == -1)
+                    idx = i;
+            }
+            if (idx >= 0)
+            {
+                for (int i = idx; i < heldCount - 1; ++i)
+                {
+                    heldNotes.at(i) = heldNotes.at(i + 1);
+                    heldVels.at(i)  = heldVels.at(i + 1);
+                }
+                --heldCount;
+            }
+
+            if (heldCount > 0)
+            {
+                int prevNote = heldNotes.at(heldCount - 1);
+                int prevVel  = heldVels.at(heldCount - 1);
+                triggerVoice(0, prevNote, float(prevVel) / 127.0f, prevVel, true);
+            }
+            else
+            {
+                voices[0].envStage = 4;
+            }
+        }
+        else
+        {
+            for (wrap<6> i)
+            {
+                if (voices[i].active && voices[i].percType == 0 && voices[i].midiNote == note && voices[i].envStage != 4)
+                    voices[i].envStage = 4;
+            }
+        }
+    }
+
+    event midiIn(std::midi::Message m)
+    {
+        if (m.isNoteOn())
+            handleNoteOn(m.getNoteNumber(), m.getVelocity());
+        else if (m.isNoteOff())
+            handleNoteOff(m.getNoteNumber());
+        else if (m.isPitchWheel())
+            midiBend = float(m.getPitchWheelValue() - 8192) / 8192.0f;
+        else if (m.isController())
+        {
+            int cc = m.getControllerNumber();
+            if (cc == 1)
+                midiMod = float(m.getControllerValue()) / 127.0f;
+            else if (cc == 123)
+            {
+                heldCount = 0;
+                for (wrap<6> i)
+                {
+                    voices[i].active   = false;
+                    voices[i].junoAdsr = 0.0f;
+                    voices[i].gateRamp = 0.0f;
+                }
+            }
+        }
+    }
+
+    void main()
+    {
+        loop
+        {
+            float sr = float(processor.frequency);
+            float osRate = sr * float(OVERSAMPLE);
+            float postRate = sr * float(POST_OS);
+            float cpuPerTick = p_fCpu / osRate;
+            float nesHpA = float(exp(-TWO_PI * 90.0 / float64(osRate)));
+            float nesLpA = 1.0f - float(exp(-TWO_PI * 14000.0 / float64(osRate)));
+
+            // Precompute fast decay coefficients for SMB1 percussion hits
+            float kickRampDec  = msToCoeff(42.0f, sr);
+            float kickAmpDec   = msToCoeff(58.0f, sr);
+            float snareAmpDec  = msToCoeff(88.0f, sr);
+            float hatCloseDec  = msToCoeff(24.0f, sr);
+            float hatOpenDec   = msToCoeff(140.0f, sr);
+            float tomPitchDec  = msToCoeff(35.0f, sr);
+            float tomAmpDec    = msToCoeff(110.0f, sr);
+
+            // 1. Advance Global Juno Triangle LFO
+            lfoPhase += p_lfoRate / sr;
+            if (lfoPhase >= 1.0f) lfoPhase -= 1.0f;
+            float lfoTri = lfoPhase < 0.5f ? (4.0f * lfoPhase - 1.0f) : (3.0f - 4.0f * lfoPhase);
+
+            // 2. Control-Rate Per-Voice Envelopes & Glide
+            for (wrap<6> i)
+            {
+                if (voices[i].active)
+                {
+                    int pt = voices[i].percType;
+                    voices[i].glideNote += p_glideCoeff * (float(voices[i].midiNote) - voices[i].glideNote);
+
+                    if (pt == 0)
+                    {
+                        int st = voices[i].envStage;
+                        float env = voices[i].junoAdsr;
+                        if (st == 1)
+                        {
+                            env += p_jAtk * (1.06f - env);
+                            if (env >= 1.0f) { env = 1.0f; voices[i].envStage = 2; }
+                        }
+                        else if (st == 2)
+                        {
+                            env += p_jDec * (p_jSus - env);
+                            if (abs(env - p_jSus) < 0.0002f) voices[i].envStage = 3;
+                        }
+                        else if (st == 3)
+                        {
+                            env = p_jSus;
+                        }
+                        else if (st == 4)
+                        {
+                            env += p_jRel * (0.0f - env);
+                            if (env < 0.0001f)
+                            {
+                                env = 0.0f;
+                                voices[i].active = false;
+                                voices[i].envStage = 0;
+                            }
+                        }
+                        voices[i].junoAdsr = env;
+
+                        float gateTarget = (st != 4 && st != 0) ? 1.0f : 0.0f;
+                        voices[i].gateRamp += 0.025f * (gateTarget - voices[i].gateRamp);
+                        voices[i].vcfDecayEnv -= p_vcfDecCoeff * voices[i].vcfDecayEnv;
+                    }
+                    else
+                    {
+                        // One-shot Famicom Drum Envelope
+                        float rampCoeff = (pt == 1) ? kickRampDec : ((pt == 2) ? snareAmpDec : hatCloseDec);
+                        float ampCoeff  = (pt == 1) ? kickAmpDec  :
+                                          (pt == 2) ? snareAmpDec :
+                                          (pt == 3) ? hatCloseDec :
+                                          (pt == 4) ? hatOpenDec  : tomAmpDec;
+
+                        voices[i].vcfDecayEnv  -= rampCoeff * voices[i].vcfDecayEnv;
+                        voices[i].percPitchEnv -= tomPitchDec * voices[i].percPitchEnv;
+                        voices[i].junoAdsr     -= ampCoeff * voices[i].junoAdsr;
+                        voices[i].gateRamp      = voices[i].junoAdsr;
+
+                        if (voices[i].junoAdsr < 0.001f)
+                        {
+                            voices[i].junoAdsr = 0.0f;
+                            voices[i].active   = false;
+                            voices[i].envStage = 0;
+                        }
+                    }
+
+                    voices[i].accentEnv   -= p_accDecCoeff * voices[i].accentEnv;
+                    voices[i].lfoDelayRamp = min(1.0f, voices[i].lfoDelayRamp + p_lfoDelInc);
+                }
+            }
+
+            // 3. 8x Oversampled Oscillator + TB-303 Filter Loop
+            float decL = 0.0f;
+            float decR = 0.0f;
+
+            for (int step = 0; step < OVERSAMPLE; ++step)
+            {
+                float sumOsL = 0.0f;
+                float sumOsR = 0.0f;
+
+                for (wrap<6> i)
+                {
+                    if (voices[i].active)
+                    {
+                        int pt = voices[i].percType;
+                        float effLfo = (pt == 0) ? (lfoTri * voices[i].lfoDelayRamp) : 0.0f;
+
+                        // 2A03 Vertical Blank Frame Clock (60Hz NTSC / 50Hz PAL) for stepped noise ramps
+                        voices[i].vblankAccum += cpuPerTick;
+                        if (voices[i].vblankAccum >= p_cyclesPerFrame)
+                        {
+                            voices[i].vblankAccum -= p_cyclesPerFrame;
+                            voices[i].latchedNoiseIdx  = computeNoiseIdx(voices[i].midiNote, voices[i].vcfDecayEnv, pt);
+                            voices[i].latchedNoiseGain = voices[i].junoAdsr;
+                        }
+
+                        // 120Hz/100Hz Half-Frame Counter for Hardware Pulse Sweep
+                        voices[i].frameAccum += cpuPerTick;
+                        if (voices[i].frameAccum >= p_cyclesPerHf)
+                        {
+                            voices[i].frameAccum -= p_cyclesPerHf;
+
+                            if (p_p1Sweep != 0 && pt == 0)
+                            {
+                                int sh1 = abs(p_p1Sweep);
+                                float fBase1 = 440.0f * float(pow(2.0, float64(voices[i].glideNote + p_p1SemiOff - 69.0f) / 12.0));
+                                int curT1 = max(8, int(floor(p_fCpu / (16.0f * fBase1) - 1.0f)) + voices[i].p1SweepOff);
+                                int d1 = curT1 >> sh1;
+                                if (p_p1Sweep < 0)
+                                    voices[i].p1SweepOff = min(2047, voices[i].p1SweepOff + d1);
+                                else
+                                    voices[i].p1SweepOff = max(-2040, voices[i].p1SweepOff - d1 - 1);
+                            }
+
+                            if (p_p2Sweep != 0 && pt == 0)
+                            {
+                                int sh2 = abs(p_p2Sweep);
+                                float fBase2 = 440.0f * float(pow(2.0, float64(voices[i].glideNote + p_p2SemiOff - 69.0f) / 12.0));
+                                int curT2 = max(8, int(floor(p_fCpu / (16.0f * fBase2) - 1.0f)) + voices[i].p2SweepOff);
+                                int d2 = curT2 >> sh2;
+                                if (p_p2Sweep < 0)
+                                    voices[i].p2SweepOff = min(2047, voices[i].p2SweepOff + d2);
+                                else
+                                    voices[i].p2SweepOff = max(-2040, voices[i].p2SweepOff - d2);
+                            }
+                        }
+
+                        float vibSemis = effLfo * (p_lfoPitchAmt * 1.2f + midiMod * 1.2f);
+                        float baseNote = voices[i].glideNote + (midiBend * 2.0f) + vibSemis;
+
+                        float effP1Lvl    = (pt == 0) ? p_p1Lvl    : 0.0f;
+                        float effP2Lvl    = (pt == 0) ? p_p2Lvl    : 0.0f;
+                        float effTriLvl   = (pt == 0) ? p_triLvl   : ((pt == 5) ? 15.0f : 0.0f);
+                        float effNoiseLvl = (pt == 0) ? p_noiseLvl : 15.0f;
+
+                        // Pulse 1
+                        float p1Val = 0.0f;
+                        if (effP1Lvl > 0.0f)
+                        {
+                            float freq1 = max(20.0f, 440.0f * float(pow(2.0, float64(baseNote + p_p1SemiOff - 69.0f) / 12.0)));
+                            float t1 = p_quantPitch
+                                ? float(max(8, min(2047, int(floor(p_fCpu / (16.0f * freq1) - 0.5f)) + voices[i].p1SweepOff)))
+                                : clamp((p_fCpu / (16.0f * freq1) - 1.0f) + float(voices[i].p1SweepOff), 8.0f, 2047.0f);
+                            float per1Cycles = 16.0f * (t1 + 1.0f);
+
+                            voices[i].p1Timer += cpuPerTick;
+                            while (voices[i].p1Timer >= per1Cycles)
+                            {
+                                voices[i].p1Timer -= per1Cycles;
+                                voices[i].p1Step = (voices[i].p1Step + 1) & 7;
+                            }
+
+                            float dutyModVal = (voices[i].junoAdsr * p_dutyEnvMod * 3.0f) + (effLfo * p_lfoDutyAmt * 2.5f);
+                            int dIdx1 = clamp(int(floor(float(p_p1DutyBase) + dutyModVal + 0.5f)), 0, 3);
+                            p1Val = dutyTbl.at(dIdx1 * 8 + voices[i].p1Step) * effP1Lvl;
+                        }
+
+                        // Pulse 2
+                        float p2Val = 0.0f;
+                        if (effP2Lvl > 0.0f)
+                        {
+                            float freq2 = max(20.0f, 440.0f * float(pow(2.0, float64(baseNote + p_p2SemiOff - 69.0f) / 12.0)));
+                            float t2 = p_quantPitch
+                                ? float(max(8, min(2047, int(floor(p_fCpu / (16.0f * freq2) - 0.5f)) + voices[i].p2SweepOff)))
+                                : clamp((p_fCpu / (16.0f * freq2) - 1.0f) + float(voices[i].p2SweepOff), 8.0f, 2047.0f);
+                            float per2Cycles = 16.0f * (t2 + 1.0f);
+
+                            voices[i].p2Timer += cpuPerTick;
+                            while (voices[i].p2Timer >= per2Cycles)
+                            {
+                                voices[i].p2Timer -= per2Cycles;
+                                voices[i].p2Step = (voices[i].p2Step + 1) & 7;
+                            }
+
+                            float dutyModVal = (voices[i].junoAdsr * p_dutyEnvMod * 3.0f) + (effLfo * p_lfoDutyAmt * 2.5f);
+                            int dIdx2 = clamp(int(floor(float(p_p2DutyBase) + dutyModVal + 0.5f)), 0, 3);
+                            p2Val = dutyTbl.at(dIdx2 * 8 + voices[i].p2Step) * effP2Lvl;
+                        }
+
+                        // Triangle Channel
+                        float triVal = 0.0f;
+                        if (effTriLvl > 0.0f)
+                        {
+                            float triNote = (pt == 5)
+                                ? (38.0f + float(voices[i].midiNote % 12) + voices[i].percPitchEnv * 19.0f)
+                                : (baseNote + (p_triSubOct ? -12.0f : 0.0f));
+                            float freqTri = max(15.0f, 440.0f * float(pow(2.0, float64(triNote - 69.0f) / 12.0)));
+                            float tTri = p_quantPitch
+                                ? float(max(2, min(2047, int(floor(p_fCpu / (32.0f * freqTri) - 0.5f)))))
+                                : clamp(p_fCpu / (32.0f * freqTri) - 1.0f, 2.0f, 2047.0f);
+                            float perTriCycles = 32.0f * (tTri + 1.0f);
+
+                            voices[i].triTimer += cpuPerTick;
+                            while (voices[i].triTimer >= perTriCycles)
+                            {
+                                voices[i].triTimer -= perTriCycles;
+                                voices[i].triStep = (voices[i].triStep + 1) & 31;
+                            }
+                            triVal = (triTbl.at(voices[i].triStep) * effTriLvl) / 15.0f;
+                        }
+
+                        // 15-Bit LFSR Noise Channel (with Period Ramp & Optional 60Hz Frame Stepping)
+                        float noiseVal = 0.0f;
+                        if (effNoiseLvl > 0.0f)
+                        {
+                            bool useFrameStep = p_noiseFrameStep || (pt > 0);
+                            int nIdx = useFrameStep
+                                ? voices[i].latchedNoiseIdx
+                                : computeNoiseIdx(voices[i].midiNote, voices[i].vcfDecayEnv, pt);
+                            float nPer = float(p_palMode ? palNoise.at(nIdx) : ntscNoise.at(nIdx));
+
+                            voices[i].noiseTimer += cpuPerTick;
+                            while (voices[i].noiseTimer >= nPer)
+                            {
+                                voices[i].noiseTimer -= nPer;
+                                int lfsr = voices[i].noiseLfsr;
+                                int tap = (p_noisePeriodic && pt == 0) ? ((lfsr >> 6) & 1) : ((lfsr >> 1) & 1);
+                                int fbBit = (lfsr & 1) ^ tap;
+                                lfsr = (lfsr >> 1) | (fbBit << 14);
+                                voices[i].noiseLfsr = lfsr;
+                            }
+
+                            // Quantize noise level to 4-bit hardware steps when frame-stepped
+                            float steppedLvl = useFrameStep
+                                ? floor(effNoiseLvl * voices[i].latchedNoiseGain + 0.5f)
+                                : effNoiseLvl;
+                            noiseVal = ((voices[i].noiseLfsr & 1) == 0) ? steppedLvl : 0.0f;
+                        }
+
+                        // 2A03 Non-Linear Resistor Ladder DAC Mixer
+                        float apuSig = 0.0f;
+                        if (p_linearMix)
+                        {
+                            float apuRaw = ((p1Val + p2Val) / 30.0f) * 0.45f + (triVal / 15.0f) * 0.35f + (noiseVal / 15.0f) * 0.25f;
+                            apuSig = apuRaw * 2.0f - 0.5f;
+                        }
+                        else
+                        {
+                            float pSum = p1Val + p2Val;
+                            float pulseOut = pSum > 0.0f ? (95.88f / ((8128.0f / pSum) + 100.0f)) : 0.0f;
+                            float tndDenom = (triVal / 8227.0f) + (noiseVal / 12241.0f);
+                            float tndOut = tndDenom > 0.000001f ? (159.79f / ((1.0f / tndDenom) + 100.0f)) : 0.0f;
+                            apuSig = (pulseOut + tndOut) * 2.35f - 0.45f;
+                        }
+
+                        // NES Motherboard Filter
+                        if (p_nesFltOn)
+                        {
+                            float hpY = nesHpA * (voices[i].nesHpPrevOut + apuSig - voices[i].nesHpPrevIn);
+                            voices[i].nesHpPrevIn = apuSig;
+                            voices[i].nesHpPrevOut = hpY;
+                            voices[i].nesLpState += nesLpA * (hpY - voices[i].nesLpState);
+                            apuSig = voices[i].nesLpState;
+                        }
+
+                        // TB-303 Diode Ladder VCF (automatically bypassed wide-open in SMB1 Percussion Kit mode)
+                        float vcfOut = apuSig;
+                        if (pt == 0)
+                        {
+                            float accBoost = voices[i].accentEnv * p_accentAmt;
+                            float envDepth = p_vcfEnvMod * (1.0f + 1.45f * accBoost);
+                            float modOct = (voices[i].vcfDecayEnv * envDepth * 4.5f)
+                                         + (voices[i].junoAdsr * p_vcfEnvMod * 1.5f)
+                                         + (effLfo * p_lfoVcfAmt * 3.0f)
+                                         + (accBoost * 1.35f);
+                            float cutHz = clamp(p_vcfCutBase * float(pow(2.0, float64(modOct))), 20.0f, osRate * 0.42f);
+
+                            float g303 = float(tan(PI * float64(cutHz) / float64(osRate)));
+                            g303 = g303 / (1.0f + g303);
+                            float g303P1 = min(0.95f, g303 * 1.85f);
+
+                            float effRes = min(0.99f, p_vcfRes + accBoost * 0.22f);
+                            float k303 = effRes * 3.95f;
+
+                            float fbRaw = voices[i].s4;
+                            voices[i].fbHpState += (float(TWO_PI) * 180.0f / osRate) * (fbRaw - voices[i].fbHpState);
+                            float fbHp = fastTanh((fbRaw - voices[i].fbHpState) * k303);
+
+                            float u303 = fastTanh(apuSig * 1.35f - fbHp + 0.04f) - 0.04f;
+                            voices[i].s1 += g303P1 * (u303 - voices[i].s1);
+                            voices[i].s2 += g303   * (fastTanh(voices[i].s1) - voices[i].s2);
+                            voices[i].s3 += g303   * (fastTanh(voices[i].s2) - voices[i].s3);
+                            voices[i].s4 += g303   * (fastTanh(voices[i].s3) - voices[i].s4);
+                            vcfOut = voices[i].s4;
+                        }
+
+                        // Juno VCA (or unity-scaled 4-bit stepped VCA in SMB1 Percussion Kit mode)
+                        float accBoost = (pt == 0) ? (voices[i].accentEnv * p_accentAmt) : 0.0f;
+                        float ampEnv = (pt > 0)
+                            ? 1.0f
+                            : (p_junoGate ? voices[i].gateRamp : voices[i].junoAdsr);
+                        float vcaGain = ampEnv * (0.65f + 0.35f * voices[i].velocity) * (1.0f + 0.65f * accBoost);
+                        float vOut = vcfOut * vcaGain;
+
+                        float pan = 0.5f + ((float(i) / float(NUM_VOICES - 1)) - 0.5f) * p_spreadAmt * 0.85f;
+                        sumOsL += vOut * (1.0f - pan);
+                        sumOsR += vOut * pan;
+                    }
+                }
+
+                // 8x Oversampling 6th-Order Butterworth Anti-Aliasing Decimation Filter
+                float y1L = b0_1 * sumOsL + b1_1 * aa1X1L + b2_1 * aa1X2L - a1_1 * aa1Y1L - a2_1 * aa1Y2L;
+                aa1X2L = aa1X1L; aa1X1L = sumOsL;
+                aa1Y2L = aa1Y1L; aa1Y1L = y1L;
+
+                float y2L = b0_2 * y1L + b1_2 * aa2X1L + b2_2 * aa2X2L - a1_2 * aa2Y1L - a2_2 * aa2Y2L;
+                aa2X2L = aa2X1L; aa2X1L = y1L;
+                aa2Y2L = aa2Y1L; aa2Y1L = y2L;
+
+                decL = b0_3 * y2L + b1_3 * aa3X1L + b2_3 * aa3X2L - a1_3 * aa3Y1L - a2_3 * aa3Y2L;
+                aa3X2L = aa3X1L; aa3X1L = y2L;
+                aa3Y2L = aa3Y1L; aa3Y1L = decL;
+
+                float y1R = b0_1 * sumOsR + b1_1 * aa1X1R + b2_1 * aa1X2R - a1_1 * aa1Y1R - a2_1 * aa1Y2R;
+                aa1X2R = aa1X1R; aa1X1R = sumOsR;
+                aa1Y2R = aa1Y1R; aa1Y1R = y1R;
+
+                float y2R = b0_2 * y1R + b1_2 * aa2X1R + b2_2 * aa2X2R - a1_2 * aa2Y1R - a2_2 * aa2Y2R;
+                aa2X2R = aa2X1R; aa2X1R = y1R;
+                aa2Y2R = aa2Y1R; aa2Y1R = y2R;
+
+                decR = b0_3 * y2R + b1_3 * aa3X1R + b2_3 * aa3X2R - a1_3 * aa3Y1R - a2_3 * aa3Y2R;
+                aa3X2R = aa3X1R; aa3X1R = y2R;
+                aa3Y2R = aa3Y1R; aa3Y1R = decR;
+            }
+
+            // 4. 2x Oversampled Juno-60/106 Stereo BBD Chorus & Master Saturation
+            float chorusSmoothC = msToCoeff(15.0f, postRate);
+            float bbdAlpha      = 1.0f - float(exp(-TWO_PI * float64(min(9500.0f, sr * 0.40f)) / float64(postRate)));
+            float targetEn      = (p_chorusMode > 0) ? 1.0f : 0.0f;
+
+            float postOutL = 0.0f;
+            float postOutR = 0.0f;
+
+            for (int pStep = 0; pStep < POST_OS; ++pStep)
+            {
+                float inL = (pStep == 0) ? (0.5f * (prevDecL + decL)) : decL;
+                float inR = (pStep == 0) ? (0.5f * (prevDecR + decR)) : decR;
+
+                bbdBufL.at(bbdWrite) = inL;
+                bbdBufR.at(bbdWrite) = inR;
+
+                smoothChorusEn += chorusSmoothC * (targetEn - smoothChorusEn);
+                float wetMix = 0.46f * smoothChorusEn;
+
+                float outL = inL;
+                float outR = inR;
+
+                if (wetMix > 0.00001f)
+                {
+                    float modMs = 0.0f;
+                    if (p_chorusMode == 1)
+                    {
+                        bbdLfo1 += 0.51f / postRate;
+                        if (bbdLfo1 >= 1.0f) bbdLfo1 -= 1.0f;
+                        modMs = 1.65f * softTriangle(bbdLfo1);
+                    }
+                    else if (p_chorusMode == 2)
+                    {
+                        bbdLfo1 += 0.83f / postRate;
+                        if (bbdLfo1 >= 1.0f) bbdLfo1 -= 1.0f;
+                        modMs = 2.15f * softTriangle(bbdLfo1);
+                    }
+                    else if (p_chorusMode == 3)
+                    {
+                        bbdLfo1 += 0.95f / postRate;
+                        if (bbdLfo1 >= 1.0f) bbdLfo1 -= 1.0f;
+                        bbdLfo2 += 6.80f / postRate;
+                        if (bbdLfo2 >= 1.0f) bbdLfo2 -= 1.0f;
+                        modMs = 0.85f * softTriangle(bbdLfo1) + 0.45f * softTriangle(bbdLfo2);
+                    }
+
+                    float delL = max(3.0f, (3.2f + modMs) * 0.001f * postRate);
+                    float delR = max(3.0f, (3.2f - modMs) * 0.001f * postRate);
+
+                    float rpL = float(bbdWrite) - delL;
+                    int ri0L  = int(floor(rpL));
+                    float rfL = rpL - float(ri0L);
+                    float rawBbdL = catmullRom(
+                        bbdBufL.at((ri0L - 1) & BBD_MASK),
+                        bbdBufL.at( ri0L      & BBD_MASK),
+                        bbdBufL.at((ri0L + 1) & BBD_MASK),
+                        bbdBufL.at((ri0L + 2) & BBD_MASK),
+                        rfL
+                    );
+
+                    float rpR = float(bbdWrite) - delR;
+                    int ri0R  = int(floor(rpR));
+                    float rfR = rpR - float(ri0R);
+                    float rawBbdR = catmullRom(
+                        bbdBufR.at((ri0R - 1) & BBD_MASK),
+                        bbdBufR.at( ri0R      & BBD_MASK),
+                        bbdBufR.at((ri0R + 1) & BBD_MASK),
+                        bbdBufR.at((ri0R + 2) & BBD_MASK),
+                        rfR
+                    );
+
+                    bbdLp1L += bbdAlpha * (rawBbdL - bbdLp1L);
+                    bbdLp2L += bbdAlpha * (bbdLp1L - bbdLp2L);
+
+                    bbdLp1R += bbdAlpha * (rawBbdR - bbdLp1R);
+                    bbdLp2R += bbdAlpha * (bbdLp1R - bbdLp2R);
+
+                    float wetBbdL = fastTanh(bbdLp2L * 1.15f);
+                    float wetBbdR = fastTanh(bbdLp2R * 1.15f);
+
+                    outL = inL * (1.0f - wetMix) + wetBbdL * wetMix;
+                    outR = inR * (1.0f - wetMix) + wetBbdR * wetMix;
+                }
+
+                bbdWrite = (bbdWrite + 1) & BBD_MASK;
+
+                float satL = fastTanh(outL * p_masterGain);
+                float satR = fastTanh(outR * p_masterGain);
+
+                float py1L = pb0_1 * satL + pb1_1 * paa1X1L + pb2_1 * paa1X2L - pa1_1 * paa1Y1L - pa2_1 * paa1Y2L;
+                paa1X2L = paa1X1L; paa1X1L = satL;
+                paa1Y2L = paa1Y1L; paa1Y1L = py1L;
+
+                postOutL = pb0_2 * py1L + pb1_2 * paa2X1L + pb2_2 * paa2X2L - pa1_2 * paa2Y1L - pa2_2 * paa2Y2L;
+                paa2X2L = paa2X1L; paa2X1L = py1L;
+                paa2Y2L = paa2Y1L; paa2Y1L = postOutL;
+
+                float py1R = pb0_1 * satR + pb1_1 * paa1X1R + pb2_1 * paa1X2R - pa1_1 * paa1Y1R - pa2_1 * paa1Y2R;
+                paa1X2R = paa1X1R; paa1X1R = satR;
+                paa1Y2R = paa1Y1R; paa1Y1R = py1R;
+
+                postOutR = pb0_2 * py1R + pb1_2 * paa2X1R + pb2_2 * paa2X2R - pa1_2 * paa2Y1R - pa2_2 * paa2Y2R;
+                paa2X2R = paa2X1R; paa2X1R = py1R;
+                paa2Y2R = paa2Y1R; paa2Y1R = postOutR;
+            }
+
+            prevDecL = decL;
+            prevDecR = decR;
+
+            audioOut <- float<2> (postOutL, postOutR);
+            advance();
+        }
+    }
+}
