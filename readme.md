@@ -2,7 +2,7 @@
 
 A **Ricoh 2A03/2A07 pAPU × Roland TB-303 VCF × Juno-60/106 BBD Chorus Hybrid Synthesizer** built in [Cmajor](https://cmajor.dev/).
 
-Born from a *"what-if"* vintage hardware concept—imagining an 80s synthesizer built around a Famicom/NES sound chip inside a Juno-style architecture with a TB-303 filter, 2A03 Synth combines 8x-oversampled console oscillators with squelchy acid filtering and lush stereo BBD chorus. Generated with **Gemini 4 Hydrogen**.
+Born from a *"what-if"* vintage hardware concept trying to imagine an 80s synthesizer built around a Famicom/NES sound chip inside a Juno-style architecture with a TB-303 filter, 2A03 Synth combines 8x-oversampled console oscillators with squelchy acid filtering and lush stereo BBD chorus. Generated with **Gemini 4 Hydrogen**.
 
 ## Features
 
